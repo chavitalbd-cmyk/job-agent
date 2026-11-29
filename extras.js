@@ -11,7 +11,7 @@
  *   mailWatch/gm-<thread> {type:'reply'|'action'|'update', urgent, company, jobTitle, fromName, fromEmail,
  *                          lastFromThemAt, summary, gmailUrl, jobId, siteStatus, suggestedStage, checkedAt,
  *                          status:null|'done', doneAt, doneBy}   (Avital's board only)
- * Also: profile picker (home screen) + active-profile badge in the top nav.
+ * Also: small profile switcher row (🧭 אביטל / 👤 נגה) right under the top nav.
  */
 (function () {
   const $ = (s, r) => (r || document).querySelector(s);
@@ -53,13 +53,9 @@
   @media (prefers-color-scheme: dark){:root[data-profile="noga"]:not([data-theme="light"]){--accent:#B69BE8;--accent-soft:#2C2340}}
   :root[data-profile="noga"][data-theme="dark"]{--accent:#B69BE8;--accent-soft:#2C2340}
   :root[data-profile="noga"] .hero{background:linear-gradient(135deg,var(--accent) 0%,#8A6CC4 100%)}
-  .profbadge{margin-inline-start:auto;font:inherit;font-weight:700;font-size:14px;display:inline-flex;gap:8px;align-items:center;border:1px solid var(--accent)!important;background:var(--accent-soft)!important;color:var(--accent)!important;border-radius:999px!important;padding:4px 6px 4px 12px!important}
-  .profbadge span.sw{font-weight:600;font-size:13px;background:var(--surface);border-radius:999px;padding:1px 10px;color:var(--ink)}
-  .profpick{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-  .profpick button{font:inherit;font-size:22px;font-weight:700;border:2px solid var(--line);background:var(--surface);color:var(--ink);border-radius:14px;padding:22px 12px;cursor:pointer;display:grid;gap:4px;justify-items:center}
-  .profpick button small{font-size:13px;font-weight:600;color:var(--muted)}
-  .profpick button[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
-  .profpick button[data-p="avital"]:hover{border-color:#0B6E69}.profpick button[data-p="noga"]:hover{border-color:#6B4FA0}
+  .profrow{display:flex;gap:6px;align-items:center;margin:-6px 0 -10px}
+  .profrow button{font:inherit;font-weight:700;font-size:14px;border:1px solid var(--line);background:transparent;color:var(--muted);border-radius:999px;padding:3px 12px;cursor:pointer;display:inline-flex;gap:5px;align-items:center}
+  .profrow button[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);cursor:default}
   `;
 
   const PROFILE = (window.Store && Store.profile) || "avital";
@@ -308,26 +304,14 @@
     if (!window.Store || !Store.profiles) return;
     ensureCss();
     document.documentElement.dataset.profile = PROFILE;
-    const list = Store.profiles, me = list.find((p) => p.id === PROFILE) || list[0];
-    const other = list.find((p) => p.id !== PROFILE);
     const nav = $("nav.nav");
-    if (nav && !$(".profbadge", nav)) {
-      const b = document.createElement("button");
-      b.className = "profbadge"; b.type = "button";
-      b.title = "הלוח הפעיל. לחיצה מחליפה ללוח של " + (other ? other.label : "");
-      b.innerHTML = `${me.icon} ${esc(me.label)} <span class="sw">החלפה</span>`;
-      b.onclick = () => { if (other) Store.setProfile(other.id); };
-      nav.appendChild(b);
-    }
-    const home = $("#viewHome");
-    if (home && !$("#profPick")) {
-      const c = document.createElement("div");
-      c.className = "card"; c.id = "profPick";
-      c.innerHTML = `<h3>של מי הלוח?</h3><div class="profpick">${list.map((p) =>
-        `<button type="button" data-p="${p.id}" aria-pressed="${p.id === PROFILE}">${p.icon} ${esc(p.label)}<small>${p.id === PROFILE ? "הלוח הפעיל" : "מעבר ללוח"}</small></button>`).join("")}</div>`;
-      home.insertAdjacentElement("afterbegin", c);
-      c.addEventListener("click", (e) => { const b = e.target.closest("[data-p]"); if (b && b.dataset.p !== PROFILE) Store.setProfile(b.dataset.p); });
-    }
+    if (!nav || $("#profRow")) return;
+    const row = document.createElement("div");
+    row.className = "profrow"; row.id = "profRow"; row.setAttribute("role", "group"); row.setAttribute("aria-label", "של מי הלוח");
+    row.innerHTML = Store.profiles.map((p) =>
+      `<button type="button" data-p="${p.id}" aria-pressed="${p.id === PROFILE}">${p.icon} ${esc(p.label)}</button>`).join("");
+    nav.insertAdjacentElement("afterend", row);
+    row.addEventListener("click", (e) => { const b = e.target.closest("[data-p]"); if (b && b.dataset.p !== PROFILE) Store.setProfile(b.dataset.p); });
   }
 
   /* ---------- boot ---------- */
