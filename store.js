@@ -7,11 +7,35 @@
  *     each user sees only their own rows (Row Level Security).
  *   - local (no config): data lives in this browser only (localStorage). Good for trying the site.
  * Also exposes window.Store for the Claude agent (read/write from a logged-in browser tab) and for import/export.
+ *
+ * Profiles (boards): one login, several separate boards.
+ *   - "avital" (default): collections keep their original names (jobs, settings, ...). Nothing moved.
+ *   - "noga": every collection gets the prefix "noga/" (noga/jobs, noga/settings, ...).
+ *   The prefix is added in ONE place: col() below. Everything (page + Store helpers) goes through it.
+ *   Active profile: ?profile=<id> in the URL (this tab only, not remembered) > remembered choice > "avital".
+ *   Store.raw.* skips the prefix (full collection names), for maintenance only.
  */
 (function () {
   const CFG = window.JOB_AGENT_CONFIG || {};
   const listeners = new Set();           // {type:'col'|'doc', col, id, cb}
   let backend = null;
+
+  /* ---------- profiles ---------- */
+  const PROFILES = {
+    avital: { id: "avital", label: "אביטל", icon: "🧭", prefix: "" },
+    noga:   { id: "noga",   label: "נגה",   icon: "👤", prefix: "noga/" },
+  };
+  const PKEY = "jobAgentProfile";
+  function pickProfile() {
+    let p = null;
+    try { p = new URLSearchParams(location.search).get("profile"); } catch (_) {}
+    if (p && PROFILES[p]) return { id: p, fromUrl: true };
+    try { p = localStorage.getItem(PKEY); } catch (_) { p = null; }
+    return { id: PROFILES[p] ? p : "avital", fromUrl: false };
+  }
+  const ACTIVE = pickProfile();
+  const prof = PROFILES[ACTIVE.id];
+  const col = (c) => prof.prefix + c;   // the one place where the prefix is added
 
   const snapCol = (rows) => ({ metadata: { fromCache: false }, docs: rows.map(r => ({ id: r.id, exists: true, data: () => clone(r.data) })) });
   const snapDoc = (row) => ({ id: row ? row.id : undefined, exists: !!row, data: () => (row ? clone(row.data) : undefined) });
@@ -25,15 +49,15 @@
     let mem = {};
     try { mem = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (_) { mem = {}; }
     const save = () => { try { localStorage.setItem(KEY, JSON.stringify(mem)); } catch (_) {} };
-    const col = (c) => (mem[c] = mem[c] || {});
+    const colm = (c) => (mem[c] = mem[c] || {});
     return {
       mode: "local",
-      async list(c) { return Object.entries(col(c)).map(([id, data]) => ({ id, data })); },
-      async get(c, id) { const d = col(c)[id]; return d ? { id, data: d } : null; },
-      async set(c, id, data) { col(c)[id] = clone(data); save(); changed(c, id); },
-      async merge(c, id, patch) { col(c)[id] = Object.assign({}, col(c)[id] || {}, clone(patch)); save(); changed(c, id); },
-      async remove(c, id) { delete col(c)[id]; save(); changed(c, id); },
-      async bulk(rows) { rows.forEach(r => { col(r.collection)[r.id] = clone(r.data); }); save(); rows.forEach(r => changed(r.collection, r.id)); },
+      async list(c) { return Object.entries(colm(c)).map(([id, data]) => ({ id, data })); },
+      async get(c, id) { const d = colm(c)[id]; return d ? { id, data: d } : null; },
+      async set(c, id, data) { colm(c)[id] = clone(data); save(); changed(c, id); },
+      async merge(c, id, patch) { colm(c)[id] = Object.assign({}, colm(c)[id] || {}, clone(patch)); save(); changed(c, id); },
+      async remove(c, id) { delete colm(c)[id]; save(); changed(c, id); },
+      async bulk(rows) { rows.forEach(r => { colm(r.collection)[r.id] = clone(r.data); }); save(); rows.forEach(r => changed(r.collection, r.id)); },
       async clearAll() { mem = {}; save(); },
     };
   }
@@ -74,7 +98,7 @@
     return b;
   }
 
-  /* ---------- change fan-out ---------- */
+  /* ---------- change fan-out (keys are full collection names) ---------- */
   const timers = {};
   function changed(c, id) {
     clearTimeout(timers[c]);
@@ -93,17 +117,19 @@
   }
   function refreshAll() { [...new Set([...listeners].map(l => l.col))].forEach(fire); }
 
-  /* ---------- Firestore-like API for the page ---------- */
+  /* ---------- Firestore-like API for the page (profile-aware) ---------- */
   const db = {
-    collection(c) {
+    collection(name) {
+      const c = col(name);
       return {
         onSnapshot(cb, err) { const l = { type: "col", col: c, cb, err }; listeners.add(l); fire(c); return () => listeners.delete(l); },
         async add(data) { const id = uid(); await backend.set(c, id, data); return { id }; },
-        doc(id) { return db.doc(c + "/" + id); },
+        doc(id) { return db.doc(name + "/" + id); },
       };
     },
     doc(path) {
-      const [c, id] = split(path);
+      const [name, id] = split(path);
+      const c = col(name);
       return {
         id,
         onSnapshot(cb, err) { const l = { type: "doc", col: c, id, cb, err }; listeners.add(l); fire(c); return () => listeners.delete(l); },
@@ -121,7 +147,7 @@
     if (CFG.supabaseUrl && CFG.supabaseAnonKey && window.supabase) {
       sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true } });
       const { data } = await sb.auth.getSession();
-      if (!data.session) return null;           // page shows the login screen
+      if (!data.session) return null; // page shows the login screen
       backend = supaBackend(sb);
     } else {
       backend = localBackend();
@@ -135,31 +161,51 @@
   async function signOut() { if (sb) await sb.auth.signOut(); location.reload(); }
   async function user() { if (!sb) return null; const { data } = await sb.auth.getUser(); return data.user || null; }
 
-  /* ---------- import / export (backup, moving data, onboarding others) ---------- */
-  const COLS = ["jobs", "settings", "courses", "roles", "inbox", "sourceInbox"];
+  /* ---------- import / export (backup of the ACTIVE profile, all collections) ---------- */
+  const COLS = ["jobs", "settings", "courses", "roles", "inbox", "sourceInbox", "mailWatch", "learnFinds", "benefits", "interviewPrep"];
   async function exportAll() {
-    const out = { format: "job-agent-export", version: 1, exportedAt: new Date().toISOString(), collections: {} };
-    for (const c of COLS) { out.collections[c] = {}; (await backend.list(c)).forEach(r => { out.collections[c][r.id] = r.data; }); }
+    const out = { format: "job-agent-export", version: 1, profile: prof.id, exportedAt: new Date().toISOString(), collections: {} };
+    for (const c of COLS) { out.collections[c] = {}; (await backend.list(col(c))).forEach(r => { out.collections[c][r.id] = r.data; }); }
     return out;
   }
   async function importAll(obj) {
     const cols = (obj && obj.collections) || obj || {};
     const rows = [];
-    Object.entries(cols).forEach(([c, docs]) => { Object.entries(docs || {}).forEach(([id, data]) => rows.push({ collection: c, id, data })); });
+    Object.entries(cols).forEach(([c, docs]) => { Object.entries(docs || {}).forEach(([id, data]) => rows.push({ collection: col(c), id, data })); });
     await backend.bulk(rows);
     return rows.length;
   }
 
+  function setProfile(id) {
+    if (!PROFILES[id]) return;
+    try { localStorage.setItem(PKEY, id); } catch (_) {}
+    // drop ?profile= from the address so the remembered choice applies, then reload
+    let url = location.pathname + location.hash;
+    try { const q = new URLSearchParams(location.search); q.delete("profile"); const s = q.toString(); url = location.pathname + (s ? "?" + s : "") + location.hash; } catch (_) {}
+    location.href = url;
+  }
+
   window.Store = {
-    init, signIn, signOut, user, exportAll, importAll,
+    init, signIn, signOut, user, exportAll, importAll, setProfile,
     get mode() { return backend ? backend.mode : (CFG.supabaseUrl ? "supabase" : "local"); },
     get configured() { return !!(CFG.supabaseUrl && CFG.supabaseAnonKey); },
-    // simple helpers for the Claude agent working from a logged-in tab
-    list: (c) => backend.list(c),
-    get: (c, id) => backend.get(c, id),
-    set: (c, id, data) => backend.set(c, id, data),
-    merge: (c, id, patch) => backend.merge(c, id, patch),
-    remove: (c, id) => backend.remove(c, id),
-    bulk: (rows) => backend.bulk(rows),
+    get profile() { return prof.id; },
+    get profileInfo() { return Object.assign({ fromUrl: ACTIVE.fromUrl }, prof); },
+    profiles: Object.values(PROFILES).map(p => Object.assign({}, p)),
+    // simple helpers for the Claude agent working from a logged-in tab (profile-aware)
+    list: (c) => backend.list(col(c)),
+    get: (c, id) => backend.get(col(c), id),
+    set: (c, id, data) => backend.set(col(c), id, data),
+    merge: (c, id, patch) => backend.merge(col(c), id, patch),
+    remove: (c, id) => backend.remove(col(c), id),
+    bulk: (rows) => backend.bulk(rows.map(r => Object.assign({}, r, { collection: col(r.collection) }))),
+    // full collection names, no prefix (maintenance only)
+    raw: {
+      list: (c) => backend.list(c),
+      get: (c, id) => backend.get(c, id),
+      set: (c, id, data) => backend.set(c, id, data),
+      merge: (c, id, patch) => backend.merge(c, id, patch),
+      remove: (c, id) => backend.remove(c, id),
+    },
   };
 })();

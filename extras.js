@@ -8,6 +8,10 @@
  *   interviewPrep/<jobId> {status:'requested'|'ready', requestedAt, notes, company, roleFocus,
  *                          questions:[{q, why, tips, sample}], stories:[{title, text}], askThem:[...],
  *                          logistics, updatedAt}
+ *   mailWatch/gm-<thread> {type:'reply'|'action'|'update', urgent, company, jobTitle, fromName, fromEmail,
+ *                          lastFromThemAt, summary, gmailUrl, jobId, siteStatus, suggestedStage, checkedAt,
+ *                          status:null|'done', doneAt, doneBy}   (Avital's board only)
+ * Also: profile picker (home screen) + active-profile badge in the top nav.
  */
 (function () {
   const $ = (s, r) => (r || document).querySelector(s);
@@ -39,14 +43,33 @@
   .pq p{margin:0}
   .pbadge{display:inline-block;font-size:13px;font-weight:700;border-radius:999px;padding:2px 10px;background:var(--warn-soft);color:var(--warn)}
   .pbadge.ok{background:var(--good-soft);color:var(--good)}
+  .pbadge.bad{background:var(--bad-soft);color:var(--bad)}
+  .mitem{border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:var(--bg);display:grid;gap:6px}
+  .mitem.urgent{border-inline-start:4px solid var(--bad)}
+  .mitem p{margin:0}
+  .mitem.done{opacity:.6}
+  /* ---- profiles ---- */
+  :root[data-profile="noga"]{--accent:#6B4FA0;--accent-soft:#ECE6F6}
+  @media (prefers-color-scheme: dark){:root[data-profile="noga"]:not([data-theme="light"]){--accent:#B69BE8;--accent-soft:#2C2340}}
+  :root[data-profile="noga"][data-theme="dark"]{--accent:#B69BE8;--accent-soft:#2C2340}
+  :root[data-profile="noga"] .hero{background:linear-gradient(135deg,var(--accent) 0%,#8A6CC4 100%)}
+  .profbadge{margin-inline-start:auto;font:inherit;font-weight:700;font-size:14px;display:inline-flex;gap:8px;align-items:center;border:1px solid var(--accent)!important;background:var(--accent-soft)!important;color:var(--accent)!important;border-radius:999px!important;padding:4px 6px 4px 12px!important}
+  .profbadge span.sw{font-weight:600;font-size:13px;background:var(--surface);border-radius:999px;padding:1px 10px;color:var(--ink)}
+  .profpick{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .profpick button{font:inherit;font-size:22px;font-weight:700;border:2px solid var(--line);background:var(--surface);color:var(--ink);border-radius:14px;padding:22px 12px;cursor:pointer;display:grid;gap:4px;justify-items:center}
+  .profpick button small{font-size:13px;font-weight:600;color:var(--muted)}
+  .profpick button[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+  .profpick button[data-p="avital"]:hover{border-color:#0B6E69}.profpick button[data-p="noga"]:hover{border-color:#6B4FA0}
   `;
 
+  const PROFILE = (window.Store && Store.profile) || "avital";
+  const MAIL_ON = PROFILE === "avital";   // mail follow-up exists only on Avital's board
   const TABS = [
     { k: "courses", t: "🎓 קורסים שהסוכן מצא" },
     { k: "learn", t: "🔎 מה אני רוצה ללמוד" },
     { k: "reserve", t: "🎖️ הטבות למילואים" },
     { k: "interview", t: "💬 הכנה לריאיון" },
-  ];
+  ].concat(MAIL_ON ? [{ k: "mail", t: "📬 מעקב מיילים" }] : []);
 
   let built = false, cur = "courses";
   const loaded = {};
@@ -55,7 +78,7 @@
     const view = $("#viewPath");
     if (!view || built) return;
     built = true;
-    const st = document.createElement("style"); st.textContent = css; document.head.appendChild(st);
+    ensureCss();
     const coursesCard = $("#courses") && $("#courses").closest(".card");
     const bar = document.createElement("div");
     bar.className = "ptabs"; bar.setAttribute("role", "tablist");
@@ -64,6 +87,7 @@
     (hint || view.firstElementChild).insertAdjacentElement("afterend", bar);
     if (coursesCard) { coursesCard.classList.add("ppane"); coursesCard.dataset.pane = "courses"; }
     const panes = { learn: paneLearn(), reserve: paneReserve(), interview: paneInterview() };
+    if (MAIL_ON) panes.mail = paneMail();
     let after = coursesCard || bar;
     Object.values(panes).forEach((p) => { after.insertAdjacentElement("afterend", p); after = p; });
     if (hint) hint.textContent = "דברים שמקדמים אותך מעבר לחיפוש משרות: קורסים, דברים שתרצי ללמוד, הטבות למילואים והכנה לריאיונות. הסוכן ממלא את הלשוניות האלה בכל סריקה.";
@@ -81,6 +105,7 @@
     if (k === "learn") loadLearn();
     if (k === "reserve") loadReserve();
     if (k === "interview") loadInterview();
+    if (k === "mail") loadMail();
   }
 
   function card(k, title, intro) {
@@ -230,9 +255,85 @@
   }
   function fmt(iso) { const d = new Date(iso); return isNaN(d) ? String(iso || "") : d.getDate() + "." + (d.getMonth() + 1) + "." + d.getFullYear(); }
 
+  /* ---------- mail follow-up (Avital only) ---------- */
+  function paneMail() {
+    return card("mail", "מעקב מיילים",
+      "מי כתב לך על משרה ומחכה לתשובה, מה צריך לעשות (שאלון, טופס, תיאום), ואילו מיילים עוד לא מעודכנים באתר. הסוכן רק קורא את המיילים ולא שולח או משנה כלום. כשטיפלת – לחצי \"טופל\".");
+  }
+  const MTYPE = { reply: ["⏳ מחכים לתשובה ממך", "bad"], action: ["📝 צריך לעשות משהו", ""], update: ["ℹ️ עדכון", "ok"] };
+  async function loadMail(force) {
+    const pane = $('#viewPath .ppane[data-pane="mail"]'); if (!pane) return;
+    const body = $(".pbody", pane);
+    if (!ready()) { body.innerHTML = '<p class="hint">צריך להיות מחוברת כדי לראות את זה.</p>'; return; }
+    if (loaded.mail && !force) return; loaded.mail = true;
+    await safe(async () => {
+      const all = (await Store.list("mailWatch")).map((r) => Object.assign({ id: r.id }, r.data));
+      const rank = (m) => (m.type === "reply" ? (m.urgent ? 0 : 1) : m.type === "action" ? 2 : 3);
+      const byTime = (a, b) => String(b.lastFromThemAt || b.checkedAt || "").localeCompare(String(a.lastFromThemAt || a.checkedAt || ""));
+      const open = all.filter((m) => m.status !== "done" && (m.type !== "update" || m.siteStatus === "missing" || m.siteStatus === "stale"))
+        .sort((a, b) => rank(a) - rank(b) || byTime(a, b));
+      const done = all.filter((m) => m.status === "done").sort(byTime);
+      const item = (m, isDone) => {
+        const t = MTYPE[m.type] || ["✉️ מייל", ""];
+        const who = [m.fromName, m.company, m.jobTitle].filter(Boolean).map(esc).join(" · ");
+        const site = m.siteStatus === "missing" ? `⚠️ המשרה לא קיימת באתר${m.suggestedStage ? " – מוצע: " + esc(m.suggestedStage) : ""}`
+          : m.siteStatus === "stale" ? `⚠️ לא מעודכן באתר${m.suggestedStage ? " – מוצע לסמן: " + esc(m.suggestedStage) : ""}` : "";
+        return `<div class="mitem${m.urgent && !isDone ? " urgent" : ""}${isDone ? " done" : ""}">
+          <div class="prow" style="gap:6px"><span class="pbadge ${t[1]}">${t[0]}${m.urgent && !isDone ? " · דחוף" : ""}</span><b>${who || "מייל על משרה"}</b></div>
+          ${m.summary ? `<p>${esc(m.summary)}</p>` : ""}
+          ${site ? `<p class="hint" style="margin:0">${site}</p>` : ""}
+          <p class="hint" style="margin:0">${m.lastFromThemAt ? "התקבל " + esc(fmt(m.lastFromThemAt)) + " · " : ""}${link(m.gmailUrl, "פתיחה ב-Gmail")}${isDone && m.doneAt ? " · טופל " + esc(fmt(m.doneAt)) + (m.doneBy === "auto" ? " (ענית במייל)" : "") : ""}</p>
+          <div class="prow">${isDone ? `<button class="btn" data-mundo="${esc(m.id)}">החזרה לרשימה</button>` : `<button class="btn primary" data-mdone="${esc(m.id)}">✓ טופל</button>`}</div>
+        </div>`;
+      };
+      body.innerHTML = (open.length ? `<div class="pgroup">${open.map((m) => item(m, false)).join("")}</div>`
+        : `<p class="hint" style="margin:0">אין כרגע מיילים שמחכים לך. ${all.length ? "" : "הסוכן בודק את המיילים בכל סריקה."}</p>`)
+        + (done.length ? `<details><summary class="hint" style="cursor:pointer">טופלו (${done.length})</summary><div class="pgroup" style="margin-top:8px">${done.slice(0, 30).map((m) => item(m, true)).join("")}</div></details>` : "");
+      body.querySelectorAll("[data-mdone]").forEach((b) => (b.onclick = async () => {
+        b.disabled = true; await Store.merge("mailWatch", b.dataset.mdone, { status: "done", doneAt: nowIso(), doneBy: "user" }); loadMail(true);
+      }));
+      body.querySelectorAll("[data-mundo]").forEach((b) => (b.onclick = async () => {
+        b.disabled = true; await Store.merge("mailWatch", b.dataset.mundo, { status: null, doneAt: null, doneBy: null }); loadMail(true);
+      }));
+    }, body);
+  }
+
+  /* ---------- profiles: picker on the home screen + badge in the nav ---------- */
+  let cssOn = false;
+  function ensureCss() {
+    if (cssOn) return; cssOn = true;
+    const st = document.createElement("style"); st.textContent = css; document.head.appendChild(st);
+  }
+  function profileUI() {
+    if (!window.Store || !Store.profiles) return;
+    ensureCss();
+    document.documentElement.dataset.profile = PROFILE;
+    const list = Store.profiles, me = list.find((p) => p.id === PROFILE) || list[0];
+    const other = list.find((p) => p.id !== PROFILE);
+    const nav = $("nav.nav");
+    if (nav && !$(".profbadge", nav)) {
+      const b = document.createElement("button");
+      b.className = "profbadge"; b.type = "button";
+      b.title = "הלוח הפעיל. לחיצה מחליפה ללוח של " + (other ? other.label : "");
+      b.innerHTML = `${me.icon} ${esc(me.label)} <span class="sw">החלפה</span>`;
+      b.onclick = () => { if (other) Store.setProfile(other.id); };
+      nav.appendChild(b);
+    }
+    const home = $("#viewHome");
+    if (home && !$("#profPick")) {
+      const c = document.createElement("div");
+      c.className = "card"; c.id = "profPick";
+      c.innerHTML = `<h3>של מי הלוח?</h3><div class="profpick">${list.map((p) =>
+        `<button type="button" data-p="${p.id}" aria-pressed="${p.id === PROFILE}">${p.icon} ${esc(p.label)}<small>${p.id === PROFILE ? "הלוח הפעיל" : "מעבר ללוח"}</small></button>`).join("")}</div>`;
+      home.insertAdjacentElement("afterbegin", c);
+      c.addEventListener("click", (e) => { const b = e.target.closest("[data-p]"); if (b && b.dataset.p !== PROFILE) Store.setProfile(b.dataset.p); });
+    }
+  }
+
   /* ---------- boot ---------- */
   function boot() {
     const view = $("#viewPath"); if (!view) return setTimeout(boot, 300);
+    profileUI();
     build();
     // re-render the visible pane when the path view opens or after login
     new MutationObserver(() => { if (!view.hidden) { Object.keys(loaded).forEach((k) => delete loaded[k]); show(cur); } })
