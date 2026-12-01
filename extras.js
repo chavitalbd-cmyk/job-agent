@@ -314,10 +314,53 @@
     row.addEventListener("click", (e) => { const b = e.target.closest("[data-p]"); if (b && b.dataset.p !== PROFILE) Store.setProfile(b.dataset.p); });
   }
 
+  /* ---------- forgot password (login screen) + set new password (after the reset link) ---------- */
+  function passwordUI() {
+    const form = $("#loginForm");
+    if (form && !$("#fpLink") && window.Store && Store.resetPassword) {
+      const box = document.createElement("div");
+      box.style.cssText = "display:grid;gap:6px";
+      box.innerHTML = `<button type="button" class="btn" id="fpLink" style="justify-self:start;border:0;background:none;color:var(--accent);padding:0;text-decoration:underline">שכחתי סיסמה</button>
+        <p class="hint" id="fpMsg" aria-live="polite" style="margin:0"></p>`;
+      form.appendChild(box);
+      $("#fpLink").onclick = async () => {
+        const email = ($("#loginEmail") || {}).value ? $("#loginEmail").value.trim() : "";
+        const msg = $("#fpMsg");
+        if (!email) { msg.textContent = "כתבי קודם את המייל בשדה למעלה, ואז לחצי שוב על \"שכחתי סיסמה\"."; return; }
+        msg.textContent = "שולחת…";
+        try { await Store.resetPassword(email); msg.textContent = "נשלח מייל עם קישור לקביעת סיסמה חדשה. פתחי אותו מהמכשיר הזה (כדאי לבדוק גם בספאם)."; }
+        catch (e) { msg.textContent = "לא הצלחתי לשלוח: " + (e.message || e); }
+      };
+    }
+    if (window.Store && Store.recovery && !$("#npBox")) {
+      ensureCss();
+      const ov = document.createElement("div");
+      ov.id = "npBox";
+      ov.style.cssText = "position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.45);display:grid;place-items:center;padding:16px";
+      ov.innerHTML = `<form class="loginbox" id="npForm" style="width:min(360px,100%)">
+        <h1 style="margin:0;font-size:22px">קביעת סיסמה חדשה</h1>
+        <label>סיסמה חדשה (לפחות 8 תווים)<input type="password" id="npPass" autocomplete="new-password" minlength="8" required></label>
+        <label>שוב, לאימות<input type="password" id="npPass2" autocomplete="new-password" minlength="8" required></label>
+        <button class="btn primary" type="submit">שמירה</button>
+        <p class="hint" id="npMsg" aria-live="polite"></p></form>`;
+      document.body.appendChild(ov);
+      $("#npForm").onsubmit = async (e) => {
+        e.preventDefault();
+        const a = $("#npPass").value, b = $("#npPass2").value, msg = $("#npMsg");
+        if (a.length < 8) { msg.textContent = "הסיסמה קצרה מדי."; return; }
+        if (a !== b) { msg.textContent = "שתי הסיסמאות לא זהות."; return; }
+        msg.textContent = "שומרת…";
+        try { await Store.updatePassword(a); msg.textContent = "✓ הסיסמה עודכנה."; setTimeout(() => ov.remove(), 1200); }
+        catch (err) { msg.textContent = "לא הצלחתי לשמור: " + (err.message || err); }
+      };
+    }
+  }
+
   /* ---------- boot ---------- */
   function boot() {
     const view = $("#viewPath"); if (!view) return setTimeout(boot, 300);
     profileUI();
+    passwordUI();
     build();
     // re-render the visible pane when the path view opens or after login
     new MutationObserver(() => { if (!view.hidden) { Object.keys(loaded).forEach((k) => delete loaded[k]); show(cur); } })

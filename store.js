@@ -34,6 +34,9 @@
     return { id: PROFILES[p] ? p : "avital", fromUrl: false };
   }
   const ACTIVE = pickProfile();
+  // password-recovery link (from the "forgot password" email) lands here with #...type=recovery
+  let RECOVERY = false;
+  try { RECOVERY = /type=recovery/.test(location.hash || ""); } catch (_) {}
   const prof = PROFILES[ACTIVE.id];
   const col = (c) => prof.prefix + c;   // the one place where the prefix is added
 
@@ -158,6 +161,20 @@
     const { error } = await sb.auth.signInWithPassword({ email, password });
     if (error) throw error;
   }
+  // "forgot password": email a reset link that brings the user back to this page
+  async function resetPassword(email) {
+    if (!sb) sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true } });
+    const redirectTo = location.origin + location.pathname;
+    const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo });
+    if (error) throw error;
+  }
+  // set a new password for the signed-in user (after opening the reset link)
+  async function updatePassword(password) {
+    const { error } = await sb.auth.updateUser({ password });
+    if (error) throw error;
+    RECOVERY = false;
+    try { history.replaceState(null, "", location.pathname + location.search); } catch (_) {}
+  }
   async function signOut() { if (sb) await sb.auth.signOut(); location.reload(); }
   async function user() { if (!sb) return null; const { data } = await sb.auth.getUser(); return data.user || null; }
 
@@ -186,7 +203,8 @@
   }
 
   window.Store = {
-    init, signIn, signOut, user, exportAll, importAll, setProfile,
+    init, signIn, signOut, user, exportAll, importAll, setProfile, resetPassword, updatePassword,
+    get recovery() { return RECOVERY; },
     get mode() { return backend ? backend.mode : (CFG.supabaseUrl ? "supabase" : "local"); },
     get configured() { return !!(CFG.supabaseUrl && CFG.supabaseAnonKey); },
     get profile() { return prof.id; },
